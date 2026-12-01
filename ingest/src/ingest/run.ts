@@ -46,11 +46,16 @@ async function main() {
   // session did by hand). So the routine run only retries 'empty' filings
   // filed within the last `retryDays` days — older ones are left alone
   // until an explicit wider sweep asks for them.
+  //
+  // 'failed' is retried the same way. Most failures are a PDF the index
+  // already lists but the Clerk's site does not serve yet (a 404 an hour after
+  // filing, there the next day), and a failure was never tried again: it
+  // stayed failed for good, with the trades in it missing from the site.
   const cutoffIso = retryDays > 0 ? new Date(Date.now() - retryDays * 86400000).toISOString().slice(0, 10) : null;
   const skipRows = (await sql.query(
     cutoffIso
-      ? `SELECT doc_id FROM filings WHERE parse_status NOT IN ('pending', 'empty') OR (parse_status = 'empty' AND filing_date < $1)`
-      : `SELECT doc_id FROM filings WHERE parse_status NOT IN ('pending', 'empty')`,
+      ? `SELECT doc_id FROM filings WHERE parse_status NOT IN ('pending', 'empty', 'failed') OR (parse_status IN ('empty', 'failed') AND filing_date < $1)`
+      : `SELECT doc_id FROM filings WHERE parse_status NOT IN ('pending', 'empty', 'failed')`,
     cutoffIso ? [cutoffIso] : []
   )) as { doc_id: string }[];
   const alreadyIngested = new Set(skipRows.map((r) => r.doc_id));

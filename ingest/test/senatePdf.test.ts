@@ -121,6 +121,73 @@ check("the rows are still read", noFooter.transactions.length, 1);
 const notAReport = senateReportFromPages([[at(39, 500, "Search results"), at(39, 480, "Nothing here")]]);
 check("a page without the table", [notAReport.hasTable, notAReport.transactions.length], [false, 0]);
 
+// Safari's print, measured from Hickenlooper's 29 Nov 2026 report: narrower,
+// its labels broken over two and three lines ("Own-" over "er", "As-" over
+// "set" over "Type"), the header only on the first page, and "Page 1 of 2"
+// on a line of its own under the address.
+const safariHeader: PdfTextItem[] = [
+  at(347, 513, "As-"),
+  at(91, 500, "Transac-"),
+  at(273, 500, "Asset"),
+  at(347, 500, "set"),
+  at(163, 500, "Own-"),
+  at(507, 500, "Com-"),
+  at(66, 487, "#"),
+  at(91, 487, "tion Date"),
+  at(163, 487, "er"),
+  at(215, 487, "Ticker"),
+  at(273, 487, "Name"),
+  at(347, 487, "Type"),
+  at(390, 487, "Type"),
+  at(444, 487, "Amount"),
+  at(507, 487, "ment"),
+];
+const safariRow = (y: number, n: string, date: string, ticker: string, name: string, amountLow: string, amountHigh: string) => [
+  at(64, y, n),
+  at(90, y, date),
+  at(161, y, "Spouse"),
+  at(213, y - 1, ticker),
+  at(272, y, name),
+  at(345, y, "Stock"),
+  at(389, y, "Sale"),
+  at(389, y - 13, "(Partial)"),
+  at(443, y, amountLow),
+  at(443, y - 13, amountHigh),
+  at(506, y, "--"),
+];
+const safariFooter = (page: string) => [
+  at(51, 30, "https://efdsearch.senate.gov/search/view/ptr/1d75cb4e-2c07-44bc-b985-ef13e1142388/"),
+  at(470, 30, "01/12/2026, 10:21"),
+  at(490, 18, page),
+];
+const safari = senateReportFromPages([
+  [
+    at(51, 760, "Periodic Transaction Report for 11/29/2026"),
+    at(51, 740, "The Honorable John W Hickenlooper (Hickenlooper, John)"),
+    at(65, 720, "Filed 11/29/2026 @ 9:12 AM"),
+    at(71, 547, "Transactions (2 transactions total) 0 Self 0 Joint 2 Spouse 0 Dependent Child"),
+    ...safariHeader,
+    ...safariRow(464, "2", "11/09/2026", "FWONK", "Liberty Media", "$100,001 -", "$250,000"),
+    ...safariFooter("Page 1 of 2"),
+  ],
+  [
+    ...safariRow(760, "1", "11/04/2026", "SIRI", "SiriusXM", "$50,001 -", "$100,000"),
+    ...safariFooter("Page 2 of 2"),
+  ],
+]);
+check("Safari: the broken labels make a header", safari.hasTable, true);
+check("Safari: the second page, without a header, is read too", safari.transactions.length, 2);
+check(
+  "Safari: each cell in its column",
+  safari.transactions.map((t) => [t.transactionDate, t.owner, t.ticker, t.assetTypeCode, t.transactionType, t.amountRange]),
+  [
+    ["2026-11-09", "SP", "FWONK", "Stock", "S (partial)", "$100,001 - $250,000"],
+    ["2026-11-04", "SP", "SIRI", "Stock", "S (partial)", "$50,001 - $100,000"],
+  ]
+);
+check("Safari: the address from its footer", safari.address, "https://efdsearch.senate.gov/search/view/ptr/1d75cb4e-2c07-44bc-b985-ef13e1142388/");
+check("Safari: the filer", safari.header?.filerName, "John Hickenlooper");
+
 if (failures) {
   console.log(`\n${failures} failed`);
   process.exit(1);

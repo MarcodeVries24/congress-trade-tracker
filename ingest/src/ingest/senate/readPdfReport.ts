@@ -24,6 +24,12 @@ import { senateHeaderFromText, type SenateReportHeader } from "./reportHeader.js
  *
  * The address comes from the footer, which Chrome prints unless "Headers and
  * footers" is switched off in the print dialog.
+ *
+ * Safari prints it narrower, and differently in two ways. The column labels
+ * break over two lines ("Own-" over "er", "Transac-" over "tion Date"), so the
+ * header row is put together from both. And the header is printed only on the
+ * first page: the next pages carry on with the rows under the columns found
+ * there. Its footer puts "Page 1 of 4" on a line of its own.
  */
 
 /** A piece of text on a page: its left edge, baseline and width in points. */
@@ -95,10 +101,12 @@ function columnStarts(head: Line): number[] | null {
   const amount = at("Amount");
   const comment = at("Comment");
   const date = at("Date");
+  // A label put back together from two lines starts where its column does.
+  const joined = at("Transaction Date");
   if ([owner, ticker, asset, assetType, type, amount, comment, date].some((i) => i < 0)) return null;
   return [
     -Infinity,
-    xs[date] - 14,
+    joined >= 0 ? xs[joined] - 4 : xs[date] - 14,
     xs[owner] - 4,
     xs[ticker] - 4,
     xs[asset] - 4,
@@ -111,6 +119,67 @@ function columnStarts(head: Line): number[] | null {
 
 const isHeaderRow = (l: Line) => /Owner/.test(l.text) && /Amount/.test(l.text) && /Ticker/.test(l.text);
 
+/** How far apart (in points) the lines of a label broken over several lines are. */
+const LABEL_LINE_GAP = 16;
+
+/** The most lines one label is broken over: "As-", "set", "Type". */
+const LABEL_LINES = 3;
+
+/**
+ * A header row whose labels break over several lines, as Safari prints it:
+ * each label put back together from its pieces ("Own-" and "er" make "Owner",
+ * "Asset" and "Name" make "Asset Name"), and placed where its column starts.
+ * `lines` run top to bottom and end with the row's last line. Null when they
+ * do not make one.
+ */
+function joinedHeader(lines: Line[]): Line | null {
+  for (let i = 1; i < lines.length; i++) if (lines[i - 1].y - lines[i].y > LABEL_LINE_GAP) return null;
+  const labels: PdfTextItem[] = [];
+  for (const line of lines) {
+    for (const piece of line.items) {
+      if (!piece.str.trim()) continue;
+      const above = labels.find((it) => Math.abs(it.x - piece.x) <= 3);
+      const text = piece.str.trim();
+      if (!above) labels.push({ ...piece, str: text });
+      else {
+        above.str = above.str.endsWith("-") ? `${above.str.slice(0, -1)}${text}` : `${above.str} ${text}`;
+        // Width 0: the whole label stands where the column starts, as the
+        // column edges are read from where each label begins.
+        above.width = 0;
+      }
+    }
+  }
+  // Separated, so two labels never run into one word.
+  const items = labels.sort((a, b) => a.x - b.x).map((it) => ({ ...it, str: `${it.str} ` }));
+  const line = { y: lines[lines.length - 1].y, items, text: items.map((i) => i.str).join("") };
+  return isHeaderRow(line) ? line : null;
+}
+
+/**
+ * Where the header row is on a page (its last line), and the columns it
+ * gives; `starts` is null for a header whose columns could not be read. The
+ * last line of a broken header can pass for a whole one ("Owner", "Ticker"
+ * and "Amount" fit on one line), so each reading is tried, the whole line
+ * first, until one gives every column.
+ */
+function headerOf(lines: Line[]): { at: number; starts: number[] | null } | null {
+  for (let i = 0; i < lines.length; i++) {
+    const tries = [isHeaderRow(lines[i]) ? lines[i] : null];
+    for (let n = 2; n <= LABEL_LINES && i - n + 1 >= 0; n++) tries.push(joinedHeader(lines.slice(i - n + 1, i + 1)));
+    const heads = tries.filter((h): h is Line => h !== null);
+    if (heads.length === 0) continue;
+    for (const head of heads) {
+      const starts = columnStarts(head);
+      if (starts) return { at: i, starts };
+    }
+    return { at: i, starts: null };
+  }
+  return null;
+}
+
+/** The footer, which is not part of any row: the address, and Safari's page count. */
+const isFooter = (l: Line) => ADDRESS.test(l.text) || /^\s*Page \d+ of \d+\s*$/.test(l.text);
+
 /** Reads a printed report from its pages' text. Pure, so it can be tested without a PDF. */
 export function senateReportFromPages(pages: PdfTextItem[][]): SenatePdfReport {
   let all = "";
@@ -118,6 +187,9 @@ export function senateReportFromPages(pages: PdfTextItem[][]): SenatePdfReport {
   let hasTable = false;
   // Cells of each row, one list of text pieces per column.
   const rows: string[][][] = [];
+  // The columns of the last page that had a header, for the pages after it
+  // that have none.
+  let starts: number[] | null = null;
 
   for (const items of pages) {
     const lines = linesOf(items);
@@ -125,23 +197,24 @@ export function senateReportFromPages(pages: PdfTextItem[][]): SenatePdfReport {
       all += `${l.text}\n`;
       address ??= l.text.match(ADDRESS)?.[0] ?? null;
     }
-    const headAt = lines.findIndex(isHeaderRow);
-    if (headAt < 0) continue;
-    const starts = columnStarts(lines[headAt]);
-    if (!starts) continue;
-    hasTable = true;
+    const header = headerOf(lines);
+    const found = header?.starts ?? null;
+    if (found) {
+      starts = found;
+      hasTable = true;
+    } else if (header || !starts) continue;
+    const edges = starts;
     const columnOf = (x: number) => {
       let c = 0;
-      for (let i = 0; i < starts.length; i++) if (x >= starts[i]) c = i;
+      for (let i = 0; i < edges.length; i++) if (x >= edges[i]) c = i;
       return c;
     };
 
-    for (const l of lines.slice(headAt + 1)) {
-      // The footer: the address and the page count.
-      if (ADDRESS.test(l.text)) continue;
-      const cells: string[] = Array(starts.length).fill("");
+    for (const l of lines.slice(found && header ? header.at + 1 : 0)) {
+      if (isFooter(l)) continue;
+      const cells: string[] = Array(edges.length).fill("");
       for (const it of l.items) cells[columnOf(it.x)] += it.str;
-      if (/^\s*\d+\s*$/.test(cells[0])) rows.push(starts.map(() => []));
+      if (/^\s*\d+\s*$/.test(cells[0])) rows.push(edges.map(() => []));
       const row = rows[rows.length - 1];
       if (!row) continue;
       cells.forEach((c, i) => {

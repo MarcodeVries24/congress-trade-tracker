@@ -4,6 +4,7 @@ import { Header } from "@/components/Header";
 import { Footer } from "@/components/Footer";
 import Link from "@/components/Link";
 import { adminUserId } from "@/lib/admin";
+import { APP_STORE_ID } from "@/lib/appLinks";
 import { loadAdminStats, storeEventLabel, type DayCount } from "@/lib/adminStats";
 
 export const metadata: Metadata = {
@@ -15,6 +16,15 @@ export const dynamic = "force-dynamic";
 
 const PROVIDER_LABEL: Record<string, string> = { apple: "App Store", google: "Google Play", stripe: "Website" };
 const PLATFORM_LABEL: Record<string, string> = { ios: "iPhone", android: "Android" };
+
+// The stores' own pages for CongTrade. Play Console's address needs the
+// developer account's number; the app is picked from its list from there.
+const CONSOLE_LINKS = [
+  { label: "App Store Connect: CongTrade", href: `https://appstoreconnect.apple.com/apps/${APP_STORE_ID}` },
+  { label: "App Store Connect: Analytics", href: "https://appstoreconnect.apple.com/analytics" },
+  { label: "Apple Developer account", href: "https://developer.apple.com/account" },
+  { label: "Play Console: apps", href: "https://play.google.com/console/u/0/developers/8472472359801338586/app-list" },
+];
 
 function when(iso: string): string {
   return new Date(iso).toLocaleString("en-GB", {
@@ -230,26 +240,18 @@ export default async function StatsPage() {
               Only the stores count these, a day or two behind.
             </p>
             <ul className="mt-2 space-y-1 text-sm">
-              <li>
-                <a
-                  href="https://appstoreconnect.apple.com/analytics"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="font-medium text-accent hover:underline"
-                >
-                  App Store Connect → Analytics ↗
-                </a>
-              </li>
-              <li>
-                <a
-                  href="https://play.google.com/console"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="font-medium text-accent hover:underline"
-                >
-                  Play Console → Statistics ↗
-                </a>
-              </li>
+              {CONSOLE_LINKS.map((l) => (
+                <li key={l.href}>
+                  <a
+                    href={l.href}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="font-medium text-accent hover:underline"
+                  >
+                    {l.label} ↗
+                  </a>
+                </li>
+              ))}
             </ul>
           </section>
         </div>

@@ -37,10 +37,15 @@ function matchByName(candidates: Legislator[], memberName: string): Legislator[]
   });
   if (byLastName.length <= 1) return byLastName;
 
+  // The first word of the official full name counts too: the dataset can file
+  // a member under the short form ("Dave" McCormick, since late 2026) while
+  // the filings keep the formal one ("David H. McCormick"), and a nickname
+  // field is not always there to bridge them.
   const refined = byLastName.filter((c) => {
     const first = normalizeLastName(c.name.first ?? "");
     const nickname = normalizeLastName(c.name.nickname ?? "");
-    return (first.length >= 2 && normalizedName.includes(first)) || (nickname.length >= 2 && normalizedName.includes(nickname));
+    const officialFirst = normalizeLastName(c.name.official_full?.split(/\s+/)[0] ?? "");
+    return [first, nickname, officialFirst].some((n) => n.length >= 2 && normalizedName.includes(n));
   });
   return refined.length === 1 ? refined : [];
 }
